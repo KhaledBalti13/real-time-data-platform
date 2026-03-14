@@ -1,0 +1,102 @@
+services:
+  kafka:
+    image: redpandadata/redpanda:latest
+    container_name: kafka
+    command:
+      - redpanda
+      - start
+      - --overprovisioned
+      - --smp
+      - "1"
+      - --memory
+      - "1G"
+      - --reserve-memory
+      - "0M"
+      - --node-id
+      - "0"
+      - --check=false
+      - --kafka-addr
+      - PLAINTEXT://0.0.0.0:9092,OUTSIDE://0.0.0.0:19092
+      - --advertise-kafka-addr
+      - PLAINTEXT://kafka:9092,OUTSIDE://localhost:19092
+    ports:
+      - "9092:9092"
+      - "9644:9644"
+      - "19092:19092"
+    restart: unless-stopped
+
+  producer:
+    build: ./producer
+    container_name: producer
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: "kafka:9092"
+      KAFKA_TOPIC: "github_events_raw"
+      POLL_SECONDS: "7"
+      GITHUB_USER_AGENT: "khaled-realtime-data-platform"
+      GITHUB_TOKEN: "${GITHUB_TOKEN}"
+    depends_on:
+      - kafka
+    restart: unless-stopped
+
+  consumer:
+    build: ./consumer
+    container_name: consumer
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: "kafka:9092"
+      KAFKA_TOPIC: "github_events_raw"
+      OUT_DIR: "/data/raw"
+      BATCH_SIZE: "30"
+      FLUSH_SECONDS: "30"
+      KAFKA_GROUP_ID: "github-events-consumer"
+      AUTO_OFFSET_RESET: "latest"
+    volumes:
+      - ../data/raw:/data/raw
+    depends_on:
+      - kafka
+    restart: unless-stopped
+
+  cleaner:
+    build: ./app/cleaner
+    container_name: cleaner
+    environment:
+      RAW_DIR: "/data/raw"
+      CLEAN_DIR: "/data/clean"
+      INTERVAL_SECONDS: "60"
+    volumes:
+      - ../data/raw:/data/raw
+      - ../data/clean:/data/clean
+    depends_on:
+      - consumer
+    restart: unless-stopped
+
+  aggregator:
+    build: ./app/aggregator
+    container_name: aggregator
+    environment:
+      CLEAN_DIR: "/data/clean"
+      GOLD_DIR: "/data/gold"
+      INTERVAL_SECONDS: "60"
+    volumes:
+      - ../data/clean:/data/clean
+      - ../data/gold:/data/gold
+    depends_on:
+      - cleaner
+    restart: unless-stopped
+
+  ui:
+    build: ./ui
+    container_name: ui
+    environment:
+      DATA_DIR: "/data/raw"
+      CLEAN_DIR: "/data/clean"
+      GOLD_DIR: "/data/gold"
+      DEFAULT_MODE: "clean"
+    ports:
+      - "8501:8501"
+    volumes:
+      - ../data/raw:/data/raw
+      - ../data/clean:/data/clean
+      - ../data/gold:/data/gold
+    depends_on:
+      - consumer
+    restart: unless-stopped
